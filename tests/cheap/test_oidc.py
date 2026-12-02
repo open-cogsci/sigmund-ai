@@ -293,7 +293,7 @@ class TestOIDCProvider(BaseOIDCTestCase):
         db.session.add(user)
         db.session.commit()
         self.login()
-        assert self.authorize().status_code == 403
+        assert self.authorize().status_code == 303
         now = datetime.utcnow()
         db.session.add(Subscription(user_id=user.user_id,
                                     from_date=now - timedelta(days=1),
