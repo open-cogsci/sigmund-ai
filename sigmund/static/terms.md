@@ -6,13 +6,18 @@
 
 ## Does Sigmund send my data to third-party AI model providers?
 
-Yes, Sigmund relies on AI models provided by third parties. Depending on which model you select, Sigmund uses Mistral, Anthropic, or OpenAI. This means that your data is sent to their servers. Importantly, the terms and conditions under which this happens clearly state that your data will not be used for any purpose other than replying. Your data will *not* be used to train AI models.
+Yes, Sigmund relies on AI models provided by third parties. Depending on which model you select, Sigmund uses Mistral (EU), Anthropic (US), or OpenAI (US). This means that your data is sent to their servers. Importantly, the terms and conditions under which this happens clearly state that your data will not be used for any purpose other than replying. Your data will *not* be used to train AI models.
 
 An important exception is the Flux.2 model series used for generating images. This is provided BlackForestLabs (BFL), which unfortunately reserves the right to train their models on your data. BFL does not have access to the full conversation, but only to the image prompt, and only when an image is actually generated. Nevertheless, this is an important caveat to be aware of.
 
-When you enable expert knowledge, part of the conversation is always sent to OpenAI (also when you have another model provider selected in the menu) to generate so-called text embeddings to search the documentation.
-
 The terms of service of the various AI providers can be difficult to find and interpret. A simplified overview can be found on [openrouter.ai](https://openrouter.ai/docs/guides/privacy/provider-logging).
+
+__Sigmund 2__: When you enable expert knowledge, part of the conversation is always sent to OpenAI (also when you have another model provider selected in the menu) to generate so-called text embeddings to search the documentation.
+
+
+## Does Sigmund send my data to other service providers?
+
+__Sigmund 3__: The Web Search tool uses Tavily.
 
 
 ## Does Sigmund use cookies and trackers?
@@ -27,7 +32,11 @@ The Sigmund server is physically located within the European Union, and is hoste
 
 ## How secure is Sigmund?
 
-Sigmund uses encryption for all network traffic. Messages are encrypted in a way that allows no-one, not even Sigmund's administrators, to read along.
+Sigmund uses encryption for all network traffic.
+
+__Sigmund 2__: Messages are encrypted in a way that allows no-one, not even Sigmund's administrators, to read along.
+
+__Sigmund 3__: Messages are not (yet) fully encrypted. We are working on implementing this feature. In the meantime, use Sigmund 2 if full encryption is crucial.
 
 
 ## How is data on Sigmund backed up?
@@ -37,7 +46,7 @@ Sigmund does *not* guarantee that data will be preserved. We do not have the cap
 
 ## What user data is stored on Sigmund?
 
-A user account on Sigmund only contains a username, encrypted messages, and limited information necessary for subscriptions.
+A user account on Sigmund only contains a username, email, messages, and limited information necessary for subscriptions.
 
 
 ## Who owns user data on Sigmund?
@@ -47,7 +56,9 @@ The user owns his or her own data.
 
 ## How do I delete my user data on Sigmund?
 
-A user can delete all conversations and attachments on Sigmund through the Conversations and Attachments option in the user menu.
+__Sigmund 2:__ A user can delete all conversations and attachments through the Conversations and Attachments option in the user menu.
+
+__Sigmund 3:__ A user can delete all conversations and attachments through thge Data & Privacy option in Settings.
 
 
 ## What does Sigmund do with user data?
