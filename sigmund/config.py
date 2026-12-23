@@ -121,16 +121,16 @@ model_config = {
         'answer_model': 'claude-5-1-fable-thinking'
     },
     'mistral': {
-        'condense_model': 'mistral-small-latest',
-        'public_model': 'mistral-small-latest',
-        'answer_model': 'mistral-zai-glm-latest',
-        'attachment_model': 'mistral-medium-3-5',
+        'condense_model': 'mistral-5-nano',
+        'public_model': 'mistral-5-nano',
+        'answer_model': 'mistral-zai-glm-5-4',
+        'attachment_model': 'zai-glm-5-4',
     },
     'mistral_small': {
-        'condense_model': 'mistral-small-latest',
-        'public_model': 'mistral-small-latest',
-        'answer_model': 'mistral-small-latest',
-        'attachment_model': 'mistral-small-latest',
+        'condense_model': 'mistral-5-nano',
+        'public_model': 'mistral-5-nano',
+        'answer_model': 'mistral-5-flash',
+        'attachment_model': 'mistral-5-flash',
     },
     'z': {
         'condense_model': 'GLM-5.3-flash-thinking',
@@ -214,19 +214,17 @@ model_token_rate = {
         'input': .20,
         'cache_read_input': .25 * .1
     },
-    'mistral-medium-3-5': {
-        'output': 7.5,
-        'input': 1.5,
+    'mistral-5-flash': {
+        'output': 0.6,
+        'input': 0.21,
+        'cache_read_input': 0.025
     },
-    'mistral-small-latest': {
-        'output': .6,
-        'input': .15,
+    'mistral-5-nano': {
+        'output': 0.3,
+        'input': 0.105,
+        'cache_read_input': 0.0125
     },
-    'mistral-large-4': {
-        'output': 4.18,
-        'input': 1.36
-    },
-    'zai-glm-latest': {
+    'zai-glm-5-4': {
         'output': 4.4,
         'input': 1.4,
         'cache_read_input': .25 * 1.4
@@ -258,7 +256,7 @@ settings_default = {
     # Theme
     'theme' : 'monokai',
     # Indicates the model configuration as specified above
-    'model_config': 'mistral',
+    'model_config': 'mistral_small',
     # Indicates which tools are enabled. Other tools are disabled by default.
     # Similarly, knowledge is disabled by default.
     'tool_add_note': 'true',

@@ -2,10 +2,10 @@
   <div ref="menu" class="menu scrollable-menu" v-bind:class="{ 'active': menuVisible }">
     <div ref="menuCloseButton" class="close"><small id="return-to-chat">Return to chat</small>&nbsp;<i class="fas fa-window-close"></i></div> 
     <div class='why-sigmund'>    
-      <p>The future is now – <b>Sigmund 3</b> is in public beta! 
+      <p><b>Sigmund 3</b> provides the latest AI models, more powerful tools, and an improved user interface.
         <a href="/sigmund-3" target="_blank">Read more</a>
         or 
-        <a href="https://chat.sigmundai.eu" target="_blank">try it out now</a>!
+        <a href="https://chat.sigmundai.eu" target="_blank">try out the public beta</a>!
       </p>
     </div>
     <hr class="menu-divider">        
@@ -21,32 +21,31 @@
           <div class="model-buttons model-buttons-grid" class='responsive'>              
               <button
                   {% endraw %}{% if need_login %}disabled{% endif %}{% raw %}
-                  @click="modelConfig = 'mistral'" 
-                  :class="{ active: modelConfig === 'mistral' }">
-                  <!-- Icon for Mistral model -->
-                  <img src="/static/mistral.png" alt="Mistral Icon">
-                  <span>Mistral GLM 5.3</span>
-                  <span class="model-recommendations">                  
-                  Recommended for most tasks.
-                  Excellent balance between speed, energy, and intelligence.
-                  Hosted in Europe. Developed in China and Europe.
-                  Credit cost: 1.0
-                  </span>
-              </button>        
-              <button
-                  {% endraw %}{% if need_login %}disabled{% endif %}{% raw %}
                   @click="modelConfig = 'mistral_small'" 
                   :class="{ active: modelConfig === 'mistral_small' }">
                   <!-- Icon for Mistral model -->
                   <img src="/static/mistral.png" alt="Mistral Icon">
-                  <span>Mistral Small 4</span>
+                  <span>Mistral 5 Flash</span>
                   <span class="model-recommendations">                  
-                  Recommended for easy tasks.
-                  Optimized for speed and energy.
+                  Recommended for most tasks.
+                  Best balance between speed, energy, and intelligence.
                   From Europe.
-                  Credit cost: 0.1
+                  Credit cost: 0.2
                   </span>
-              </button>        
+              </button>           
+              <button
+                  {% endraw %}{% if need_login %}disabled{% endif %}{% raw %}
+                  @click="modelConfig = 'mistral'" 
+                  :class="{ active: modelConfig === 'mistral' }">
+                  <!-- Icon for Mistral model -->
+                  <img src="/static/mistral.png" alt="Mistral Icon">
+                  <span>Mistral GLM 5.4</span>
+                  <span class="model-recommendations">                  
+                  Recommended for most tasks.
+                  Hosted in Europe. Developed in China and Europe.
+                  Credit cost: 1.0
+                  </span>
+              </button>               
               <button
                   {% endraw %}{% if need_login %}disabled{% endif %}{% raw %}
                   @click="modelConfig = 'anthropic'" 
