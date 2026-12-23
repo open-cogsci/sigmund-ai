@@ -4,7 +4,8 @@ from pathlib import Path
 from cryptography.hazmat.primitives.kdf.pbkdf2 import PBKDF2HMAC
 from cryptography.hazmat.backends import default_backend
 from cryptography.hazmat.primitives import hashes
-from flask import redirect, url_for, session, Blueprint, request
+from flask import redirect, url_for, session, Blueprint, request, \
+    make_response
 from flask_login import login_user, current_user, logout_user, UserMixin
 from .. import config
 from .. import utils
@@ -122,11 +123,44 @@ def chat_page():
                         theme=get_theme())
 
 
+def _no_store(response):
+    """Prevents browsers and proxies from reusing authentication pages."""
+    response = make_response(response)
+    response.headers['Cache-Control'] = 'no-store'
+    response.headers['Pragma'] = 'no-cache'
+    return response
+
+
+def end_user_session():
+    """Ends the complete Sigmund session, including persistent login state.
+
+    logout_user() alone leaves our server-side values, such as encryption_key
+    and oidc_next, behind. It also only clears a remember cookie when one was
+    sent with the request. Clear the session explicitly and unconditionally
+    mark the remember cookie for deletion; Flask-Login's after-request handler
+    expires the cookie and Flask-Session deletes the empty server-side record.
+    """
+    session.clear()
+    # Flask-Session preserves _permanent in clear(); remove it as well so that
+    # an empty session is deleted rather than saved under the old session id.
+    session.pop('_permanent', None)
+    logout_user()
+    session['_remember'] = 'clear'
+
+
+def _pending_oidc_target():
+    """Returns the pending authorization path, or None if it is not local."""
+    target = session.get('oidc_next')
+    if isinstance(target, str) and target.startswith('/oidc/authorize?'):
+        return target
+    return None
+
+
 def post_login_redirect():
-    """Redirects to the page that the user was heading to before logging in,
-    which is only ever an OIDC authorization request (see oidc_provider.py).
-    In all other cases, including when OIDC is disabled, this redirects to the
-    main page, as it always did.
+    """Completes the current login without retaining stale redirect state.
+
+    A valid OIDC authorization request is continued exactly once after a
+    successful login. All other logins go to the regular main page.
     """
     target = session.pop('oidc_next', None)
     if isinstance(target, str) and target.startswith('/oidc/authorize?'):
@@ -134,19 +168,43 @@ def post_login_redirect():
     return redirect('/')
 
 
+def _login_failure_endpoint():
+    """Keeps a failed login on the same kind of page that started it."""
+    if request.endpoint == 'app.oidc_login' or (
+            request.endpoint == 'google_login.callback'
+            and _pending_oidc_target()):
+        return url_for('app.oidc_login', failed=1)
+    return url_for('app.login_failed')
+
+
+def login_failure_redirect():
+    return redirect(_login_failure_endpoint())
+
+
+@app_blueprint.after_app_request
+def no_store_authentication_responses(response):
+    """Authentication responses must never be reused from a browser cache."""
+    if request.endpoint in {
+            'app.login', 'app.oidc_login', 'app.login_failed', 'app.logout',
+            'google_login.login', 'google_login.callback',
+            'oidc.authorize', 'oidc.end_session'}:
+        return _no_store(response)
+    return response
+
+
 def login_handler(form, template='chat.html', failed=False):
     if form.validate_on_submit():
         username = form.username.data.strip().lower()
         password = form.password.data.strip()
         username = config.validate_user(username, password)
+        if username is None:
+            logger.info('log-in failed')
+            return login_failure_redirect()
         if isinstance(username, str):
             email = 'unknown@domain.eu'
             logger.warning('user validation didn\'t return email address')
         else:
             username, email = username
-        if username is None:
-            logger.info(f'log-in failed ({username})')
-            return redirect('/login_failed')
         logger.info(f'log-in successful ({username})')
         kdf = PBKDF2HMAC(algorithm=hashes.SHA256(),
                          length=32,
@@ -167,17 +225,18 @@ def login_handler(form, template='chat.html', failed=False):
         logger.info('initializing encryption key')
         return post_login_redirect()
     html_content = '<div class="message message-ai">' + utils.render('welcome.html') + '</div>'
-    return utils.render(template, message_history=html_content,
-                        subscription_required=config.subscription_required,
-                        form=form,
-                        need_login=True,
-                        login_failed=failed,
-                        username='unknown friend',
-                        settings='{}',
-                        workspace_content='',
-                        workspace_language='',
-                        usage='0',
-                        theme=get_theme())
+    return utils.render(
+        template, message_history=html_content,
+        subscription_required=config.subscription_required,
+        form=form,
+        need_login=True,
+        login_failed=failed,
+        username='unknown friend',
+        settings='{}',
+        workspace_content='',
+        workspace_language='',
+        usage='0',
+        theme=get_theme())
 
 
 @app_blueprint.route('/terms')
@@ -223,18 +282,32 @@ def connectors():
 @app_blueprint.route('/login', methods=['GET', 'POST'])
 def login():
     if current_user.is_authenticated:
-        return redirect(url_for('app.chat'))
+        if 'encryption_key' in session:
+            return redirect(url_for('app.chat'))
+        # A remember cookie can restore the user without our encryption key.
+        # Do not send that partial session through /chat and /logout again.
+        end_user_session()
     return login_handler(LoginForm())
 
 
 @app_blueprint.route('/oidc/login', methods=['GET', 'POST'])
 def oidc_login():
-    """A simplified login screen that doesn't show the legacy Sigmund chat 
-    window.
+    """A simplified login screen that doesn't show the legacy chat window.
+
+    Visiting or reloading this page always starts a fresh authentication:
+    stale and partially authenticated sessions are ended instead of being
+    bounced through the legacy /chat and /logout routes. The current OIDC
+    authorization target is retained, but the previous user is not resumed.
+    This also prevents an old remember cookie from silently logging in a
+    previous account.
     """
-    if current_user.is_authenticated:
-        return redirect(url_for('app.chat'))
-    return login_handler(LoginForm(), template='oidc-login.html')
+    oidc_next = _pending_oidc_target()
+    end_user_session()
+    if oidc_next is not None:
+        session['oidc_next'] = oidc_next
+    return login_handler(
+        LoginForm(), template='oidc-login.html',
+        failed=request.args.get('failed') == '1')
 
 
 @app_blueprint.route('/login_failed', methods=['GET', 'POST'])
@@ -244,10 +317,14 @@ def login_failed():
 
 @app_blueprint.route('/logout')
 def logout():
-    logout_user()
+    end_user_session()
     if config.oidc_client_logout_url:
-        return redirect(f'{config.oidc_client_logout_url}?redirect_uri={config.oidc_client_logout_redirect_uri}')
-    return redirect(url_for('app.login'))
+        response = redirect(
+            f'{config.oidc_client_logout_url}?redirect_uri='
+            f'{config.oidc_client_logout_redirect_uri}')
+    else:
+        response = redirect(url_for('app.login'))
+    return response
 
 
 @app_blueprint.route('/')

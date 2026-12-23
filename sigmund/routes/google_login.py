@@ -5,7 +5,7 @@ import base64
 from flask import redirect, Blueprint, request, session, jsonify
 from flask_login import login_user
 from . import User
-from .app import post_login_redirect
+from .app import post_login_redirect, login_failure_redirect
 from .. import config
 from ..database.manager import DatabaseManager
 from cryptography.hazmat.primitives.kdf.pbkdf2 import PBKDF2HMAC
@@ -31,6 +31,10 @@ def login():
         authorization_endpoint,
         redirect_uri=request.base_url.replace('http:', 'https:') + "callback",
         scope=["openid", "email", "profile"],
+        # An explicit login click must offer account selection rather than
+        # silently reusing Google's existing SSO session in a persistent
+        # embedded-browser profile. This does not require re-entering a password.
+        prompt="select_account",
     )
     return redirect(request_uri)
 
@@ -55,7 +59,7 @@ def callback():
         )
     except Exception as e:
         logger.warning(f'failed to prepare token request: {e}')
-        return redirect('/')
+        return login_failure_redirect()
 
     token_response = requests.post(
         token_url,
@@ -86,7 +90,7 @@ def callback():
     # app, and now you've verified their email through Google!
     if not userinfo.get("email_verified"):
         logger.info(f'google log-in failed ({username})')
-        return redirect('/login_failed')
+        return login_failure_redirect()
     logger.info(f'google log-in successful ({username})')
     kdf = PBKDF2HMAC(algorithm=hashes.SHA256(),
                      length=32,

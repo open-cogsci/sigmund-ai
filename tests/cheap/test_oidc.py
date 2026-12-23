@@ -3,7 +3,8 @@ import hashlib
 import json
 import time
 import unittest
-from urllib.parse import urlsplit, parse_qs
+from unittest.mock import call, patch
+from urllib.parse import urlsplit, parse_qs, urlencode
 from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import padding, rsa
 from sigmund.server import create_app, SigmundConfig
@@ -18,7 +19,9 @@ OIDC_SETTINGS = ('oidc_enabled', 'oidc_issuer', 'oidc_client_id',
                  'oidc_client_secret', 'oidc_redirect_uris',
                  'oidc_post_logout_redirect_uris', 'oidc_private_key',
                  'oidc_private_key_file', 'oidc_email_domain',
-                 'subscription_required')
+                 'oidc_client_logout_url', 'oidc_client_logout_redirect_uri',
+                 'subscription_required', 'google_login_enabled',
+                 'google_client_id')
 
 
 class OIDCTestConfig(SigmundConfig):
@@ -56,7 +59,11 @@ class BaseOIDCTestCase(unittest.TestCase):
             serialization.PrivateFormat.PKCS8,
             serialization.NoEncryption()).decode()
         config.oidc_email_domain = 'sigmund.invalid'
+        config.oidc_client_logout_url = None
+        config.oidc_client_logout_redirect_uri = None
         config.subscription_required = False
+        config.google_login_enabled = True
+        config.google_client_id = 'google-client-for-tests'
         self.app = create_app(config_class=OIDCTestConfig)
         self.client = self.app.test_client(use_cookies=True)
         self.app_context = self.app.app_context()
@@ -67,11 +74,11 @@ class BaseOIDCTestCase(unittest.TestCase):
         for name, value in self._saved.items():
             setattr(config, name, value)
 
-    def login(self, follow_redirects=False):
+    def login(self, follow_redirects=False, endpoint='/login'):
         # We don't follow the redirect by default. It would lead to the chat
         # page, which creates the user in the database as a side effect.
         return self.client.post(
-            '/login', data=dict(username='test', password='test'),
+            endpoint, data=dict(username='test', password='test'),
             follow_redirects=follow_redirects)
 
     def authorize_params(self, **overrides):
@@ -86,7 +93,10 @@ class BaseOIDCTestCase(unittest.TestCase):
                                query_string=self.authorize_params(**overrides))
 
     def get_code(self, **overrides):
-        self.login()
+        response = self.authorize(**overrides)
+        assert response.status_code == 302
+        assert urlsplit(response.headers['Location']).path == '/oidc/login'
+        self.login(endpoint='/oidc/login')
         response = self.authorize(**overrides)
         assert response.status_code == 302
         query = parse_qs(urlsplit(response.headers['Location']).query)
@@ -138,8 +148,9 @@ class TestOIDCProvider(BaseOIDCTestCase):
         response = self.authorize()
         assert response.status_code == 302
         assert urlsplit(response.headers['Location']).path == '/oidc/login'
-        # After the regular login we end up at the authorization endpoint
-        response = self.login(follow_redirects=False)
+        # After logging in through the OIDC page we end up at the
+        # authorization endpoint, without visiting the legacy login route.
+        response = self.login(endpoint='/oidc/login', follow_redirects=False)
         assert response.status_code == 302
         location = urlsplit(response.headers['Location'])
         assert location.path == '/oidc/authorize'
@@ -148,6 +159,90 @@ class TestOIDCProvider(BaseOIDCTestCase):
             location.path + '?' + location.query)
         assert response.status_code == 302
         assert response.headers['Location'].startswith(REDIRECT_URI + '?')
+
+    def test_anonymous_oidc_login_reloads_stay_on_oidc_page(self):
+        for _ in range(3):
+            response = self.client.get('/oidc/login')
+            assert response.status_code == 200
+            assert b'login-selector' in response.data
+            assert response.headers['Cache-Control'] == 'no-store'
+            assert response.headers['Pragma'] == 'no-cache'
+
+    def test_authenticated_oidc_login_restarts_instead_of_using_legacy_chat(self):
+        self.login()
+        with self.client.session_transaction() as sess:
+            # A new client request arrives while an older user is authenticated.
+            sess['oidc_next'] = '/oidc/authorize?' + urlencode(
+                self.authorize_params())
+        response = self.client.get('/oidc/login', follow_redirects=True)
+        assert response.status_code == 200
+        assert response.request.path == '/oidc/login'
+        assert [r.request.path for r in response.history] == []
+        assert b'login-selector' in response.data
+        # The current client request survives, but the previous user does not.
+        with self.client.session_transaction() as sess:
+            assert '_user_id' not in sess
+            assert 'encryption_key' not in sess
+            assert sess['oidc_next'].startswith('/oidc/authorize?')
+        # A new login can still complete that same authorization request.
+        response = self.login(endpoint='/oidc/login')
+        assert urlsplit(response.headers['Location']).path == '/oidc/authorize'
+
+    def test_partial_session_oidc_login_does_not_redirect_through_logout(self):
+        self.login()
+        with self.client.session_transaction() as sess:
+            sess.pop('encryption_key')
+        response = self.client.get('/oidc/login', follow_redirects=True)
+        assert response.status_code == 200
+        assert response.request.path == '/oidc/login'
+        assert [r.request.path for r in response.history] == []
+        with self.client.session_transaction() as sess:
+            assert '_user_id' not in sess
+            assert 'encryption_key' not in sess
+
+    def test_failed_forum_login_stays_on_oidc_page(self):
+        self.authorize()
+        with patch.object(config, 'validate_user', return_value=None):
+            response = self.client.post('/oidc/login', data=dict(
+                username='test', password='wrong'))
+        assert response.status_code == 302
+        assert urlsplit(response.headers['Location']).path == '/oidc/login'
+        assert parse_qs(urlsplit(response.headers['Location']).query) == {
+            'failed': ['1']}
+        response = self.client.get(response.headers['Location'])
+        assert response.status_code == 200
+        assert b'login-selector' in response.data
+
+    def test_google_callback_failure_stays_on_oidc_page(self):
+        self.authorize()
+        discovery = {
+            'authorization_endpoint':
+                'https://accounts.google.com/o/oauth2/v2/auth',
+            'token_endpoint': 'https://oauth2.googleapis.com/token'}
+        with patch('sigmund.routes.google_login.get_google_provider_cfg',
+                   return_value=discovery), patch(
+                'oauthlib.oauth2.WebApplicationClient.prepare_token_request',
+                side_effect=ValueError('invalid callback')):
+            response = self.client.get('/google_login/callback?code=invalid')
+        assert response.status_code == 302
+        location = urlsplit(response.headers['Location'])
+        assert location.path == '/oidc/login'
+        assert parse_qs(location.query) == {'failed': ['1']}
+
+    def test_google_login_requests_account_selection(self):
+        discovery = {
+            'authorization_endpoint':
+                'https://accounts.google.com/o/oauth2/v2/auth'}
+        with patch('sigmund.routes.google_login.get_google_provider_cfg',
+                   return_value=discovery):
+            response = self.client.get('/google_login/')
+        assert response.status_code == 302
+        location = urlsplit(response.headers['Location'])
+        assert location.netloc == 'accounts.google.com'
+        query = parse_qs(location.query)
+        assert query['prompt'] == ['select_account']
+        assert query['scope'] == ['openid email profile']
+        assert response.headers['Cache-Control'] == 'no-store'
 
     def test_regular_login_is_unchanged(self):
         response = self.login(follow_redirects=False)
@@ -312,6 +407,55 @@ class TestEndSession(BaseOIDCTestCase):
         return self.client.get('/oidc/userinfo', headers={
             'Authorization': 'Bearer ' + access_token})
 
+    def set_remember_cookie(self):
+        """Creates a real Flask-Login remember cookie without a chat session."""
+        from flask import make_response
+        from flask_login import login_user
+        from sigmund.routes.app import User
+        with self.app.test_request_context('/'):
+            login_user(User('test'), remember=True)
+            response = make_response('ok')
+            self.app.login_manager._update_remember_cookie(response)
+            cookie = response.headers['Set-Cookie'].split(
+                'remember_token=', 1)[1].split(';', 1)[0]
+        self.client.set_cookie('remember_token', cookie)
+
+    def assert_complete_logout(self, response):
+        cookies = response.headers.getlist('Set-Cookie')
+        assert any(cookie.startswith('remember_token=;') and
+                   'Expires=Thu, 01 Jan 1970 00:00:00 GMT' in cookie
+                   for cookie in cookies)
+        assert any(cookie.startswith('session=;') for cookie in cookies)
+        with self.client.session_transaction() as sess:
+            assert '_user_id' not in sess
+            assert 'encryption_key' not in sess
+            assert 'oidc_next' not in sess
+        assert response.headers['Cache-Control'] == 'no-store'
+
+    def test_regular_logout_clears_custom_session_and_remember_cookie(self):
+        self.login()
+        self.set_remember_cookie()
+        with self.client.session_transaction() as sess:
+            sess['oidc_next'] = '/oidc/authorize?client_id=librechat'
+        response = self.client.get('/logout')
+        assert response.status_code == 302
+        assert urlsplit(response.headers['Location']).path == '/login'
+        self.assert_complete_logout(response)
+        # A subsequent reload cannot silently restore the previous account.
+        response = self.client.get('/oidc/login', follow_redirects=True)
+        assert response.request.path == '/oidc/login'
+        assert response.status_code == 200
+
+    def test_remember_only_session_is_cleared_on_oidc_login_reload(self):
+        self.set_remember_cookie()
+        # The remember cookie restores only Flask-Login's user, not Sigmund's
+        # encryption_key. This used to cause /oidc/login -> /chat -> /logout.
+        response = self.client.get('/oidc/login', follow_redirects=True)
+        assert response.status_code == 200
+        assert response.request.path == '/oidc/login'
+        assert [r.request.path for r in response.history] == []
+        self.assert_complete_logout(response)
+
     def test_logout_with_valid_hint(self):
         # A complete login flow, as LibreChat would do it
         code = self.get_code()
@@ -323,6 +467,7 @@ class TestEndSession(BaseOIDCTestCase):
             post_logout_redirect_uri=POST_LOGOUT_URI))
         assert response.status_code == 302
         assert response.headers['Location'] == POST_LOGOUT_URI
+        self.assert_complete_logout(response)
         # The Sigmund session is gone: the main page redirects to the login
         # page instead of showing the chat page
         response = self.client.get('/')
@@ -330,6 +475,21 @@ class TestEndSession(BaseOIDCTestCase):
         assert urlsplit(response.headers['Location']).path == '/login'
         # And so are the access tokens: the userinfo endpoint refuses them
         assert self.userinfo(tokens['access_token']).status_code == 401
+
+    def test_logout_with_hint_for_another_user_still_ends_current_session(self):
+        self.login()
+        from sigmund.routes.oidc_provider import _signer
+        now = int(time.time())
+        hint = _signer().sign({
+            'iss': ISSUER, 'aud': CLIENT_ID, 'sub': 'another-user',
+            'iat': now, 'exp': now + 3600, 'auth_time': now})
+        with patch('sigmund.routes.oidc_provider._revoke_access_tokens') as revoke:
+            response = self.client.get('/oidc/logout', query_string={
+                'id_token_hint': hint})
+        assert response.status_code == 302
+        assert revoke.call_args_list == [
+            call('another-user'), call('test')]
+        self.assert_complete_logout(response)
 
     def test_logout_with_expired_hint(self):
         # A client's session can outlive the one-hour ID tokens, so an

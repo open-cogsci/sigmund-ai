@@ -45,13 +45,13 @@ from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import padding, rsa
 from flask import Blueprint, current_app, jsonify, redirect, request, \
     session, url_for
-from flask_login import current_user, logout_user
+from flask_login import current_user
 from .. import config
 from .. import utils
 from .. import librechat
 from ..redis_client import redis_client
 from ..database.models import db, User as DbUser, Subscription
-from .app import get_theme
+from .app import get_theme, end_user_session
 
 logger = logging.getLogger('sigmund')
 oidc_blueprint = Blueprint('oidc', __name__)
@@ -284,15 +284,15 @@ def end_session():
 
         /oidc/logout?id_token_hint=<id token>&post_logout_redirect_uri=<uri>
 
-    The ID token serves as a hint that identifies the user. It is verified
-    (signature, issuer, audience), but an expired token is accepted, because
-    a client's session can outlive the ID tokens that Sigmund issues (one
-    hour). The current Sigmund session is only ended when the hint belongs
-    to the user behind this browser; a hint for another user merely revokes
-    that user's access tokens. Without a valid hint, the current user is
-    logged out, like on Sigmund's own /logout route. Afterwards the user is
-    sent back to the client, but only if the post-logout URI is whitelisted
-    (see config.oidc_post_logout_redirect_uris).
+    The ID token serves as a hint that identifies the user whose access tokens
+    should be revoked. It is verified (signature, issuer, audience), but an
+    expired token is accepted, because a client's session can outlive the ID
+    tokens that Sigmund issues (one hour). As on Sigmund's own /logout route,
+    the browser's complete current session is ended, also when the hint is
+    invalid or belongs to another user: logout is deliberately unconditional
+    and must not leave a previous account silently authenticated. Afterwards
+    the user is sent back to the client, but only if the post-logout URI is
+    whitelisted (see config.oidc_post_logout_redirect_uris).
     """
     id_token_hint = request.args.get('id_token_hint')
     claims = _verify_id_token(id_token_hint) if id_token_hint else None
@@ -304,8 +304,7 @@ def end_session():
         _revoke_access_tokens(subject)
     if username is not None:
         _revoke_access_tokens(username)
-    session.clear()
-    logout_user()
+    end_user_session()
     post_logout_redirect_uri = request.args.get('post_logout_redirect_uri')
     if post_logout_redirect_uri in config.oidc_post_logout_redirect_uris:
         return _no_store(_redirect_with(post_logout_redirect_uri,
