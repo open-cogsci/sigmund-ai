@@ -292,19 +292,13 @@ def login():
 
 @app_blueprint.route('/oidc/login', methods=['GET', 'POST'])
 def oidc_login():
-    """A simplified login screen that doesn't show the legacy chat window.
+    """A simplified login screen that doesn't show the legacy chat window."""
+    if request.method == 'GET':
+        oidc_next = _pending_oidc_target()
+        end_user_session()
+        if oidc_next is not None:
+            session['oidc_next'] = oidc_next
 
-    Visiting or reloading this page always starts a fresh authentication:
-    stale and partially authenticated sessions are ended instead of being
-    bounced through the legacy /chat and /logout routes. The current OIDC
-    authorization target is retained, but the previous user is not resumed.
-    This also prevents an old remember cookie from silently logging in a
-    previous account.
-    """
-    oidc_next = _pending_oidc_target()
-    end_user_session()
-    if oidc_next is not None:
-        session['oidc_next'] = oidc_next
     return login_handler(
         LoginForm(), template='oidc-login.html',
         failed=request.args.get('failed') == '1')
