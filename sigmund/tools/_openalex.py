@@ -31,6 +31,7 @@ class search_openalex(BaseTool):
 
     def __call__(self, queries, max_results_per_query=10):
         results = []
+        seen_ids = set()
         if isinstance(queries, str):
             queries = [queries]
         logger.info(f'searching OpenAlex for {len(queries)} queries')
@@ -42,13 +43,18 @@ class search_openalex(BaseTool):
                          n_max=max_results_per_query))
             for page in pager:
                 for work in page:
+                    work_id = work.get("id")
+                    if work_id in seen_ids:
+                        continue
+                    if work_id:
+                        seen_ids.add(work_id)
                     logger.info(
                         f'appending doc for OpenAlex search: {query}')
                     oa = work.get("open_access") or {}
                     location = work.get("primary_location") or {}
                     source = location.get("source") or {}
                     result = {
-                        "openalex_id": work.get("id"),
+                        "openalex_id": work_id,
                         "title": work.get("title"),
                         "doi": work.get("doi"),
                         "year": work.get("publication_year"),
